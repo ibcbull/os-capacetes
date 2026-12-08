@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Artes para impressão</title>
+<style>
+  :root{--bg:#111315;--card:#1b1e21;--line:#2c3136;--tx:#eceff1;--mut:#8f989f;--ac:#f5a623;--ok:#3ecf8e;--bad:#ff6b6b}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 system-ui,Segoe UI,Roboto,sans-serif}
+  .wrap{max-width:900px;margin:0 auto;padding:16px}
+  h1{font-size:22px;margin:6px 0 2px}
+  .sub{color:var(--mut);font-size:13px;margin:0 0 14px}
+  input{background:var(--bg);color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:10px;font:inherit;width:100%}
+  button{background:var(--ac);color:#000;border:0;border-radius:8px;padding:10px 16px;font:inherit;font-weight:700;cursor:pointer}
+  button.g{background:var(--bg);color:var(--tx);border:1px solid var(--line);font-weight:500}
+  button:disabled{opacity:.6;cursor:wait}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
+  .n{font-size:13px;color:var(--mut)}
+  .c{font-size:18px;font-weight:700}
+  .d{font-size:13px;color:var(--mut)}
+  .cap{border-top:1px solid var(--line);margin-top:12px;padding-top:10px}
+  .cap h3{margin:0 0 2px;font-size:16px}
+  .file{display:grid;grid-template-columns:1fr auto;gap:6px 10px;align-items:center;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px;margin-top:8px}
+  .tag{display:inline-block;border-radius:6px;padding:1px 8px;font-size:11px;font-weight:700;margin-right:6px}
+  .t-arte{background:#16382a;color:var(--ok)} .t-modelo{background:#3d2f10;color:var(--ac)}
+  .size{font-size:20px;font-weight:800;color:var(--ac)}
+  .badge{display:inline-block;border-radius:20px;padding:2px 10px;font-size:12px;font-weight:700}
+  .b-ok{background:#16382a;color:var(--ok)} .b-warn{background:#3d2f10;color:var(--ac)} .b-bad{background:#43191a;color:var(--bad)} .b-mut{background:#2a2e33;color:var(--mut)}
+  .row{display:flex;gap:8px;margin-bottom:12px}
+  .btns{display:flex;gap:8px}
+  #msg{color:var(--mut);font-size:14px;margin:8px 0}
+  .err{color:var(--bad)}
+  @media(max-width:520px){.file{grid-template-columns:1fr}.btns button{flex:1}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Artes para impressão</h1>
+  <p class="sub">Baixe o modelo do capacete e as artes em alta resolução para ajustar e imprimir. O tamanho de impressão está em destaque em cada arte.</p>
+
+  <div id="login" class="card">
+    <label class="sub" for="pw">Senha</label>
+    <div class="row"><input id="pw" type="password" autocomplete="current-password" placeholder="Digite a senha"><button id="go">Entrar</button></div>
+  </div>
+
+  <div id="app" style="display:none">
+    <div class="row"><button class="g" id="refresh">Atualizar lista</button><button class="g" id="logout">Sair</button></div>
+    <div id="list"></div>
+  </div>
+  <div id="msg"></div>
+</div>
+
+<script>
+const REPO="ibcbull/os-capacetes";
+const API="https://api.github.com/repos/"+REPO+"/contents/";
+const RAW="https://raw.githubusercontent.com/"+REPO+"/main/";
+const $=id=>document.getElementById(id);
+let KEY=null,LISTA=[];
+
+const b64d=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+async function deriveKey(pass,saltB64){
+  const base=await crypto.subtle.importKey("raw",new TextEncoder().encode(pass),"PBKDF2",false,["deriveKey"]);
+  return crypto.subtle.deriveKey({name:"PBKDF2",salt:b64d(saltB64),iterations:200000,hash:"SHA-256"},base,{name:"AES-GCM",length:256},false,["decrypt"]);
+}
+async function dec(buf){
+  const b=new Uint8Array(buf);
+  return new Uint8Array(await crypto.subtle.decrypt({name:"AES-GCM",iv:b.slice(0,12)},KEY,b.slice(12)));
+}
+async function raw(path){
+  try{
+    const r=await fetch(RAW+path+"?t="+Date.now(),{cache:"no-store"});
+    if(r.status===404)return null;
+    if(r.ok)return r;
+  }catch(e){}
+  const r=await fetch(API+path+"?t="+Date.now(),{headers:{Accept:"application/vnd.github.raw+json"},cache:"no-store"});
+  if(r.status===404)return null;
+  if(r.status===403)throw new Error("O GitHub limitou as consultas por um tempo. Aguarde alguns minutos e tente de novo.");
+  if(!r.ok)throw new Error("Falha ao buscar ("+r.status+"). Tente de novo em alguns minutos.");
+  return r;
+}
+function msg(t,err){$("msg").textContent=t||"";$("msg").className=err?"err":""}
+const esc=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const fmt=iso=>new Date(iso).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"});
+const fmtD=iso=>new Date(iso+"T12:00:00").toLocaleDateString("pt-BR");
+const MB=n=>(n/1048576).toFixed(1).replace(".",",")+" MB";
+const cm=v=>String(v).replace(".",",");
+function badge(e){
+  if(!e.entrega)return '<span class="badge b-mut">prazo: '+esc(e.prazo||"—")+'</span>';
+  const hoje=new Date();hoje.setHours(12,0,0,0);
+  const dias=Math.round((new Date(e.entrega+"T12:00:00")-hoje)/86400000);
+  if(dias<0)return '<span class="badge b-bad">atrasada '+(-dias)+' dia(s)</span>';
+  if(dias===0)return '<span class="badge b-warn">entrega HOJE</span>';
+  if(dias<=3)return '<span class="badge b-warn">faltam '+dias+' dia(s)</span>';
+  return '<span class="badge b-ok">faltam '+dias+' dias</span>';
+}
+
+async function carregar(){
+  msg("Carregando…");
+  const cfgR=await raw("config.json");
+  if(!cfgR){msg("Ainda não há artes.");$("list").innerHTML="";return}
+  const cfg=await cfgR.json();
+  if(!KEY)KEY=await deriveKey($("pw").value,cfg.salt);
+  const idxR=await raw("adesivo/index.enc");
+  if(!idxR){msg("Ainda não há artes.");$("list").innerHTML="";return}
+  try{LISTA=JSON.parse(new TextDecoder().decode(await dec(await idxR.arrayBuffer())))}
+  catch(e){KEY=null;throw new Error("Senha incorreta.")}
+  LISTA.sort((a,b)=>b.geradaEm.localeCompare(a.geradaEm));
+  $("list").innerHTML=LISTA.map((e,i)=>{
+    let h='<div class="card"><div class="n">OS Nº '+esc(e.osNum)+'</div><div class="c">'+esc(e.cliente||"—")+'</div>'+
+      '<div class="d">Enviada em '+fmt(e.geradaEm)+'</div>'+
+      '<div class="d">Prazo: '+esc(e.prazo||"—")+(e.entrega?' · entrega prevista '+fmtD(e.entrega):'')+'</div>'+
+      '<div style="margin:6px 0">'+badge(e)+'</div>'+
+      '<button class="g" data-all="'+i+'">Baixar tudo desta OS</button>';
+    (e.capacetes||[]).forEach((c,ci)=>{
+      h+='<div class="cap"><h3>Capacete '+esc(c.n)+' – '+esc(c.modelo)+' <span class="d">(qtd: '+esc(c.qtd)+')</span></h3>'+
+         '<div class="d">'+(c.interior?'Interior: '+esc(c.interior)+' · ':'')+(c.exterior?'Pintura: '+esc(c.exterior):'')+'</div>';
+      (c.arquivos||[]).forEach((a,ai)=>{
+        const arte=a.tipo!=="modelo";
+        h+='<div class="file"><div><span class="tag '+(arte?'t-arte':'t-modelo')+'">'+(arte?'ARTE':'MODELO DO CAPACETE')+'</span>'+esc(a.nome||a.fname)+
+           (arte&&a.larg&&a.alt?'<div class="size">'+esc(cm(a.larg))+' × '+esc(cm(a.alt))+' cm</div>':'')+
+           '<div class="d">'+esc(a.fname)+' · '+MB(a.size)+'</div></div>'+
+           '<div class="btns"><button data-v="'+i+'.'+ci+'.'+ai+'">Ver</button><button class="g" data-d="'+i+'.'+ci+'.'+ai+'">Baixar</button></div></div>';
+      });
+      h+='</div>';
+    });
+    return h+'</div>';
+  }).join("");
+  $("list").querySelectorAll("button[data-d]").forEach(b=>b.onclick=()=>abrir(b,true));
+  $("list").querySelectorAll("button[data-v]").forEach(b=>b.onclick=()=>abrir(b,false));
+  $("list").querySelectorAll("button[data-all]").forEach(b=>b.onclick=()=>baixarTudo(LISTA[+b.dataset.all],b));
+  msg(LISTA.length+" OS com artes.");
+}
+async function arquivo(a){
+  const r=await raw("adesivo/"+a.id+".enc");
+  if(!r)throw new Error("Arquivo não encontrado: "+a.fname);
+  const bytes=await dec(await r.arrayBuffer());
+  return new Blob([bytes],{type:a.mime||"application/octet-stream"});
+}
+function salvar(blob,nome){
+  const url=URL.createObjectURL(blob),a=document.createElement("a");
+  a.href=url;a.download=nome;document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),60000);
+}
+function achar(ref){const [i,c,a]=ref.split(".").map(Number);return LISTA[i].capacetes[c].arquivos[a]}
+async function abrir(btn,baixar){
+  const a=achar(baixar?btn.dataset.d:btn.dataset.v),t0=btn.textContent;
+  btn.disabled=true;btn.textContent="Baixando…";
+  try{
+    const blob=await arquivo(a);
+    if(baixar)salvar(blob,a.fname);
+    else{const url=URL.createObjectURL(blob);if(!window.open(url,"_blank"))location.href=url;setTimeout(()=>URL.revokeObjectURL(url),60000)}
+  }catch(e){msg(e.message||"Erro ao abrir.",true)}
+  btn.disabled=false;btn.textContent=t0;
+}
+async function baixarTudo(os,btn){
+  const t0=btn.textContent;btn.disabled=true;
+  try{
+    let n=0;const todos=[];(os.capacetes||[]).forEach(c=>(c.arquivos||[]).forEach(a=>todos.push({c,a})));
+    for(const {c,a} of todos){
+      btn.textContent="Baixando "+(++n)+"/"+todos.length+"…";
+      salvar(await arquivo(a),("capacete"+c.n+"-"+(a.tipo==="modelo"?"modelo":"arte")+"-"+(a.larg&&a.alt?a.larg+"x"+a.alt+"cm-":"")+a.fname).replace(/[^\w.-]+/g,"-"));
+      await new Promise(r=>setTimeout(r,600));
+    }
+  }catch(e){msg(e.message||"Erro ao baixar.",true)}
+  btn.disabled=false;btn.textContent=t0;
+}
+async function entrar(){
+  if(!$("pw").value){msg("Digite a senha.",true);return}
+  KEY=null;
+  try{
+    await carregar();
+    localStorage.setItem("adesivo_pw",$("pw").value);
+    $("login").style.display="none";$("app").style.display="block";
+  }catch(e){msg(e.message||"Erro.",true)}
+}
+$("go").onclick=entrar;
+$("pw").onkeydown=e=>{if(e.key==="Enter")entrar()};
+$("refresh").onclick=()=>carregar().catch(e=>msg(e.message,true));
+$("logout").onclick=()=>{localStorage.removeItem("adesivo_pw");KEY=null;$("pw").value="";$("app").style.display="none";$("login").style.display="block";msg("")};
+setInterval(()=>{if($("app").style.display==="block")carregar().catch(()=>{})},120000);
+const salvo=localStorage.getItem("adesivo_pw");
+if(salvo){$("pw").value=salvo;entrar()}
+</script>
+</body>
+</html>
