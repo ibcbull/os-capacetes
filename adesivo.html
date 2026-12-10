@@ -32,6 +32,8 @@
   .btns{display:flex;gap:8px}
   #msg{color:var(--mut);font-size:14px;margin:8px 0}
   .err{color:var(--bad)}
+  .vr{display:grid;grid-template-columns:1fr 130px auto;gap:6px;margin-top:6px}
+  .vt{font-size:18px;font-weight:800;color:var(--ac);margin-top:8px}
   @media(max-width:520px){.file{grid-template-columns:1fr}.btns button{flex:1}}
 </style>
 </head>
@@ -57,12 +59,12 @@ const REPO="ibcbull/os-capacetes";
 const API="https://api.github.com/repos/"+REPO+"/contents/";
 const RAW="https://raw.githubusercontent.com/"+REPO+"/main/";
 const $=id=>document.getElementById(id);
-let KEY=null,LISTA=[];
+let KEY=null,LISTA=[],TOKEN=null,VALS={},VSHA=null,DRAFT={};
 
 const b64d=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 async function deriveKey(pass,saltB64){
   const base=await crypto.subtle.importKey("raw",new TextEncoder().encode(pass),"PBKDF2",false,["deriveKey"]);
-  return crypto.subtle.deriveKey({name:"PBKDF2",salt:b64d(saltB64),iterations:200000,hash:"SHA-256"},base,{name:"AES-GCM",length:256},false,["decrypt"]);
+  return crypto.subtle.deriveKey({name:"PBKDF2",salt:b64d(saltB64),iterations:200000,hash:"SHA-256"},base,{name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
 }
 async function dec(buf){
   const b=new Uint8Array(buf);
@@ -107,12 +109,15 @@ async function carregar(){
   try{LISTA=JSON.parse(new TextDecoder().decode(await dec(await idxR.arrayBuffer())))}
   catch(e){KEY=null;throw new Error("Senha incorreta.")}
   LISTA.sort((a,b)=>b.geradaEm.localeCompare(a.geradaEm));
+  if(!TOKEN){const tr=await raw("adesivo/acesso.enc");if(tr){try{TOKEN=new TextDecoder().decode(await dec(await tr.arrayBuffer()))}catch(e){}}}
+  await carregarVals();
   $("list").innerHTML=LISTA.map((e,i)=>{
     let h='<div class="card"><div class="n">OS Nº '+esc(e.osNum)+'</div><div class="c">'+esc(e.cliente||"—")+'</div>'+
       '<div class="d">Enviada em '+fmt(e.geradaEm)+'</div>'+
       '<div class="d">Prazo: '+esc(e.prazo||"—")+(e.entrega?' · entrega prevista '+fmtD(e.entrega):'')+'</div>'+
       '<div style="margin:6px 0">'+badge(e)+'</div>'+
       '<button class="g" data-all="'+i+'">Baixar tudo desta OS</button>';
+    h+=blocoVals(e,i);
     (e.capacetes||[]).forEach((c,ci)=>{
       h+='<div class="cap"><h3>Capacete '+esc(c.n)+' – '+esc(c.modelo)+' <span class="d">(qtd: '+esc(c.qtd)+')</span></h3>'+
          '<div class="d">'+(c.interior?'Interior: '+esc(c.interior)+' · ':'')+(c.exterior?'Pintura: '+esc(c.exterior):'')+'</div>';
@@ -130,8 +135,79 @@ async function carregar(){
   $("list").querySelectorAll("button[data-d]").forEach(b=>b.onclick=()=>abrir(b,true));
   $("list").querySelectorAll("button[data-v]").forEach(b=>b.onclick=()=>abrir(b,false));
   $("list").querySelectorAll("button[data-all]").forEach(b=>b.onclick=()=>baixarTudo(LISTA[+b.dataset.all],b));
+  ligarVals();
   msg(LISTA.length+" OS com artes.");
 }
+const PARSE=s=>{s=String(s||"").split("R$").join("").split(" ").join("");if(s.indexOf(",")>=0)s=s.split(".").join("").replace(",",".");const n=parseFloat(s);return isFinite(n)?n:0};
+const BRL=v=>"R$ "+v.toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2});
+async function gh(method,body){
+  const r=await fetch(API+"adesivo/valores.enc",{method,headers:{Authorization:"Bearer "+TOKEN,Accept:"application/vnd.github+json","Content-Type":"application/json"},body:body?JSON.stringify(body):undefined,cache:"no-store"});
+  if(r.status===404&&method==="GET")return null;
+  if(r.status===401||r.status===403)throw new Error("Sem permissão para enviar valores. Peça para atualizar o acesso.");
+  if(!r.ok)throw new Error("GitHub respondeu "+r.status+".");
+  return r.json();
+}
+async function lerVals(){
+  const f=await gh("GET");VSHA=f?f.sha:null;VALS={};
+  if(f){try{VALS=JSON.parse(new TextDecoder().decode(await dec(b64d(f.content.replace(/\s/g,"")))))}catch(e){VALS={}}}
+}
+async function carregarVals(){if(!TOKEN)return;try{await lerVals()}catch(e){msg(e.message,true)}}
+function itensDe(os){return DRAFT[os]||((VALS[os]&&VALS[os].itens)||[]).map(i=>({desc:i.desc,valor:String(i.valor).replace(".",",")}))}
+function blocoVals(e){
+  if(!TOKEN)return '<div class="cap vals"><div class="d">O envio de valores ainda não está liberado. Peça para reenviar a OS.</div></div>';
+  const v=VALS[e.osNum],pago=v&&v.pago;
+  let it=itensDe(e.osNum);if(!it.length)it=[{desc:"",valor:""}];
+  const tot=it.reduce((s,i)=>s+PARSE(i.valor),0);
+  let h='<div class="cap vals" data-os="'+esc(e.osNum)+'"><h3>Meus serviços e valores</h3>';
+  if(pago){
+    h+=it.map(i=>'<div style="display:flex;justify-content:space-between;gap:10px"><span>'+esc(i.desc)+'</span><span>'+BRL(PARSE(i.valor))+'</span></div>').join("")+
+       '<div class="vt">Total '+BRL(tot)+'</div><div style="color:var(--ok);margin-top:6px">✔ Pago em '+new Date(v.pago).toLocaleDateString("pt-BR")+'</div></div>';
+    return h;
+  }
+  h+='<div class="d">Descreva cada serviço e o valor. Depois toque em Enviar valores.</div>';
+  it.forEach((i,k)=>{h+='<div class="vr"><input class="vd" data-k="'+k+'" placeholder="Serviço (ex.: impressão adesivo lateral)" value="'+esc(i.desc)+'"><input class="vv" data-k="'+k+'" inputmode="decimal" placeholder="R$ 0,00" value="'+esc(i.valor)+'"><button class="g vx" data-k="'+k+'" type="button">✕</button></div>'});
+  h+='<div style="margin-top:8px"><button class="g vadd" type="button">+ Adicionar serviço</button></div><div class="vt">Total '+BRL(tot)+'</div>'+
+     '<div style="margin-top:8px"><button class="vsend" type="button">Enviar valores</button> <span class="d vst">'+(v?'Último envio: '+fmt(v.enviadoEm):'Ainda não enviado')+'</span></div></div>';
+  return h;
+}
+function ligarVals(){
+  $("list").querySelectorAll(".vals[data-os]").forEach(bx=>{
+    const os=bx.dataset.os;
+    const ler=()=>{const d=[...bx.querySelectorAll(".vd")],v=[...bx.querySelectorAll(".vv")];return d.map((x,k)=>({desc:x.value,valor:v[k].value}))};
+    const redesenhar=()=>{const e=LISTA.find(x=>x.osNum===os);const t=document.createElement("div");t.innerHTML=blocoVals(e);bx.replaceWith(t.firstChild);ligarVals()};
+    bx.querySelectorAll("input").forEach(inp=>inp.oninput=()=>{DRAFT[os]=ler();const t=DRAFT[os].reduce((s,i)=>s+PARSE(i.valor),0);bx.querySelector(".vt").textContent="Total "+BRL(t)});
+    bx.querySelectorAll(".vx").forEach(b=>b.onclick=()=>{const a=ler();a.splice(+b.dataset.k,1);DRAFT[os]=a;redesenhar()});
+    const ad=bx.querySelector(".vadd");if(ad)ad.onclick=()=>{const a=ler();a.push({desc:"",valor:""});DRAFT[os]=a;redesenhar()};
+    const sd=bx.querySelector(".vsend");if(sd)sd.onclick=()=>enviarVals(os,ler(),bx,sd);
+  });
+}
+async function enviarVals(os,itens,bx,btn){
+  const st=bx.querySelector(".vst");
+  itens=itens.filter(i=>i.desc.trim()||i.valor.trim());
+  if(!itens.length){st.textContent="Preencha pelo menos um serviço.";st.style.color="var(--bad)";return}
+  if(itens.some(i=>!i.desc.trim()||!(PARSE(i.valor)>0))){st.textContent="Cada serviço precisa de descrição e valor maior que zero.";st.style.color="var(--bad)";return}
+  btn.disabled=true;st.style.color="";st.textContent="Enviando…";
+  try{
+    const e=LISTA.find(x=>x.osNum===os);
+    for(let t=0;t<3;t++){
+      await lerVals();
+      if(VALS[os]&&VALS[os].pago)throw new Error("Esta OS já foi marcada como paga.");
+      VALS[os]={cliente:e?e.cliente:"",enviadoEm:new Date().toISOString(),itens:itens.map(i=>({desc:i.desc.trim(),valor:PARSE(i.valor)}))};
+      const enc=await encr(new TextEncoder().encode(JSON.stringify(VALS)));
+      try{await gh("PUT",{message:"Valores "+os,content:b64e(enc),sha:VSHA||undefined,branch:"main"});break}
+      catch(er){if(t===2)throw er}
+    }
+    delete DRAFT[os];await lerVals();
+    const e2=LISTA.find(x=>x.osNum===os);const t2=document.createElement("div");t2.innerHTML=blocoVals(e2);bx.replaceWith(t2.firstChild);ligarVals();
+    const nb=$("list").querySelector('.vals[data-os="'+os.replace(/"/g,"")+'"] .vst');if(nb){nb.textContent="✔ Enviado em "+fmt(VALS[os].enviadoEm);nb.style.color="var(--ok)"}
+  }catch(er){st.textContent=er.message||"Falha ao enviar.";st.style.color="var(--bad)";btn.disabled=false}
+}
+async function encr(bytes){
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  const ct=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv},KEY,bytes));
+  const o=new Uint8Array(12+ct.length);o.set(iv);o.set(ct,12);return o;
+}
+function b64e(u8){let s="";const C=0x8000;for(let i=0;i<u8.length;i+=C)s+=String.fromCharCode.apply(null,u8.subarray(i,i+C));return btoa(s)}
 async function arquivo(a){
   const r=await raw("adesivo/"+a.id+".enc");
   if(!r)throw new Error("Arquivo não encontrado: "+a.fname);
@@ -179,7 +255,7 @@ $("go").onclick=entrar;
 $("pw").onkeydown=e=>{if(e.key==="Enter")entrar()};
 $("refresh").onclick=()=>carregar().catch(e=>msg(e.message,true));
 $("logout").onclick=()=>{localStorage.removeItem("adesivo_pw");KEY=null;$("pw").value="";$("app").style.display="none";$("login").style.display="block";msg("")};
-setInterval(()=>{if($("app").style.display==="block")carregar().catch(()=>{})},120000);
+setInterval(()=>{if($("app").style.display==="block"&&!(document.activeElement&&document.activeElement.closest&&document.activeElement.closest(".vals")))carregar().catch(()=>{})},120000);
 const salvo=localStorage.getItem("adesivo_pw");
 if(salvo){$("pw").value=salvo;entrar()}
 </script>
