@@ -59,7 +59,7 @@ const REPO="ibcbull/os-capacetes";
 const API="https://api.github.com/repos/"+REPO+"/contents/";
 const RAW="https://raw.githubusercontent.com/"+REPO+"/main/";
 const $=id=>document.getElementById(id);
-let KEY=null,LISTA=[],TOKEN=null,VALS={},VSHA=null,DRAFT={};
+let CUR=null,KEY=null,LISTA=[],TOKEN=null,VALS={},VSHA=null,DRAFT={};
 
 const b64d=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 async function deriveKey(pass,saltB64){
@@ -111,7 +111,9 @@ async function carregar(){
   LISTA.sort((a,b)=>b.geradaEm.localeCompare(a.geradaEm));
   if(!TOKEN){const tr=await raw("adesivo/acesso.enc");if(tr){try{TOKEN=new TextDecoder().decode(await dec(await tr.arrayBuffer()))}catch(e){}}}
   await carregarVals();
-  $("list").innerHTML=LISTA.map((e,i)=>{
+  $("list").innerHTML=(CUR!==null&&!LISTA[CUR]?(CUR=null,""):"")+(CUR!==null?'<button class="g" id="back" style="margin-bottom:10px">← Voltar à lista de OS</button>':"")+LISTA.map((e,i)=>{
+    if(CUR===null)return resumo(e,i);
+    if(i!==CUR)return "";
     let h='<div class="card"><div class="n">OS Nº '+esc(e.osNum)+'</div><div class="c">'+esc(e.cliente||"—")+'</div>'+
       '<div class="d">Enviada em '+fmt(e.geradaEm)+'</div>'+
       '<div class="d">Prazo: '+esc(e.prazo||"—")+(e.entrega?' · entrega prevista '+fmtD(e.entrega):'')+'</div>'+
@@ -136,7 +138,18 @@ async function carregar(){
   $("list").querySelectorAll("button[data-v]").forEach(b=>b.onclick=()=>abrir(b,false));
   $("list").querySelectorAll("button[data-all]").forEach(b=>b.onclick=()=>baixarTudo(LISTA[+b.dataset.all],b));
   ligarVals();
-  msg(LISTA.length+" OS com artes.");
+  $("list").querySelectorAll("button[data-open]").forEach(b=>b.onclick=()=>{CUR=+b.dataset.open;window.scrollTo(0,0);carregar().catch(e=>msg(e.message,true))});
+  if($("back"))$("back").onclick=()=>{CUR=null;carregar().catch(e=>msg(e.message,true))};
+  msg(CUR===null?LISTA.length+" OS com artes.":"");
+}
+function resumo(e,i){
+  const v=VALS[e.osNum],tot=v?(v.itens||[]).reduce((s,x)=>s+PARSE(x.valor),0):0;
+  const sv=!TOKEN?"":v?(v.pago?'<span class="badge b-ok">Pago · '+BRL(tot)+'</span>':'<span class="badge b-warn">Valor enviado · '+BRL(tot)+'</span>'):'<span class="badge b-mut">Valor ainda não enviado</span>';
+  return '<div class="card"><div class="n">OS Nº '+esc(e.osNum)+'</div><div class="c">'+esc(e.cliente||"—")+'</div>'+
+    '<div class="d">Enviada em '+fmt(e.geradaEm)+'</div>'+
+    '<div class="d">Prazo: '+esc(e.prazo||"—")+(e.entrega?' · entrega prevista '+fmtD(e.entrega):'')+'</div>'+
+    '<div style="margin:6px 0">'+badge(e)+' '+sv+'</div>'+
+    '<button data-open="'+i+'">Abrir esta OS (artes e valor)</button></div>';
 }
 const PARSE=s=>{s=String(s||"").split("R$").join("").split(" ").join("");if(s.indexOf(",")>=0)s=s.split(".").join("").replace(",",".");const n=parseFloat(s);return isFinite(n)?n:0};
 const BRL=v=>"R$ "+v.toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2});
